@@ -1,21 +1,6 @@
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
-import {
-  createBook,
-  deleteBook,
-  getAllBooks,
-  getBookById,
-  hasDuplicateBook,
-  replaceBook,
-  updateBook,
-} from "./booksStore.js";
-import {
-  validateBooksQuery,
-  validateCompleteBook,
-  validateIdParam,
-  validatePatchBook,
-} from "./validate.js";
 import Author from "./models/Author.js";
 import Book, { GENRES } from "./models/Book.js";
 
