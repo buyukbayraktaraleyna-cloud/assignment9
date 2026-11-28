@@ -336,75 +336,76 @@ app.post("/api/books", async (req, res, next) => {
   }
 });
 
-// PUT /api/books/:id — replace an existing book with a complete validated body
+// PUT /api/books/:id — replace a book with a complete body (find -> change -> save)
 app.put("/api/books/:id", async (req, res, next) => {
   try {
-    const idCheck = validateIdParam(req.params.id);
-    if (!idCheck.valid) {
-      return res.status(400).json({ error: idCheck.error });
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid book id" });
     }
 
-    const existingBook = await getBookById(idCheck.value);
-    if (!existingBook) {
+    const book = await Book.findById(req.params.id);
+    if (!book) {
       return res.status(404).json({ error: "Book not found" });
     }
 
-    const bodyCheck = validateCompleteBook(req.body);
-    if (!bodyCheck.valid) {
-      return res.status(400).json({ error: bodyCheck.error });
+    const data = pickBookFields(req.body);
+
+    const authorError = await checkAuthor(data.author);
+    if (authorError) {
+      return res.status(400).json({ error: authorError });
     }
 
-    const duplicate = await hasDuplicateBook(
-      bodyCheck.data.title,
-      bodyCheck.data.author,
-      idCheck.value
-    );
-    if (duplicate) {
-      return res.status(409).json({
-        error: "A book with the same title and author already exists",
-      });
-    }
+    // Required fields come only from the body (missing ones fail validation);
+    // optional fields that were omitted go back to their defaults
+    book.title = data.title;
+    book.author = data.author;
+    book.year = data.year;
+    book.genre = data.genre ?? "other";
+    book.read = data.read ?? false;
+    book.rating = data.rating ?? null;
+    book.tags = data.tags ?? [];
 
-    const replacedBook = await replaceBook(idCheck.value, bodyCheck.data);
-    return res.status(200).json(replacedBook);
+    // save() validates the whole document and the unique index gives the 409
+    await book.save();
+    await book.populate("author", "name");
+
+    return res.status(200).json(book);
   } catch (err) {
-    return next(err);
+    return handleDbError(err, res, next);
   }
 });
 
-// PATCH /api/books/:id — partially update an existing book
+
+// PATCH /api/books/:id — change only the fields sent (find -> change -> save)
 app.patch("/api/books/:id", async (req, res, next) => {
   try {
-    const idCheck = validateIdParam(req.params.id);
-    if (!idCheck.valid) {
-      return res.status(400).json({ error: idCheck.error });
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid book id" });
     }
 
-    const existingBook = await getBookById(idCheck.value);
-    if (!existingBook) {
+    const book = await Book.findById(req.params.id);
+    if (!book) {
       return res.status(404).json({ error: "Book not found" });
     }
 
-    const bodyCheck = validatePatchBook(req.body, existingBook);
-    if (!bodyCheck.valid) {
-      return res.status(400).json({ error: bodyCheck.error });
+    const data = pickBookFields(req.body);
+
+    const authorError = await checkAuthor(data.author);
+    if (authorError) {
+      return res.status(400).json({ error: authorError });
     }
 
-    const duplicate = await hasDuplicateBook(
-      bodyCheck.data.title,
-      bodyCheck.data.author,
-      idCheck.value
-    );
-    if (duplicate) {
-      return res.status(409).json({
-        error: "A book with the same title and author already exists",
-      });
-    }
+    // Apply only the fields that were sent
+    book.set(data);
 
-    const updatedBook = await updateBook(idCheck.value, bodyCheck.data);
-    return res.status(200).json(updatedBook);
+    // The whole document is validated, so the rating rule also works
+    // when only "read" or only "rating" is sent
+    await book.save();
+    await book.populate("author", "name");
+
+    return res.status(200).json(book);
   } catch (err) {
-    return next(err);
+    return handleDbError(err, res, next);
   }
 });
 
