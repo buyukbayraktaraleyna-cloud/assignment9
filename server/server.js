@@ -17,7 +17,7 @@ import {
   validatePatchBook,
 } from "./validate.js";
 import Author from "./models/Author.js";
-import Book from "./models/Book.js";
+import Book, { GENRES } from "./models/Book.js";
 
 const app = express();
 
@@ -31,6 +31,8 @@ const MONGODB_URI =
 app.use(
   cors({
     origin: CLIENT_ORIGIN,
+    // Let the browser read these response headers (needed for paging)
+    exposedHeaders: ["X-Total-Count", "Location"],
   })
 );
 
@@ -89,6 +91,98 @@ async function checkAuthor(authorId) {
   if (!isValidId(authorId)) return "Author must be a valid author id";
   const exists = await Author.exists({ _id: authorId });
   return exists ? null : "Author does not exist";
+}
+const SORT_FIELDS = ["title", "year", "rating", "createdAt"];
+
+// Escape characters that have a special meaning in regular expressions,
+// so that a search like "c++" or "." is treated as plain text
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Parse a positive integer query value; returns null when it is invalid
+function parsePositiveInt(value, fallback) {
+  if (value === undefined) return fallback;
+  if (!/^[1-9]\d*$/.test(value)) return null;
+  return Number(value);
+}
+
+// Turn the query string of GET /api/books into a MongoDB filter and options.
+// Returns { error } when a parameter is invalid or repeated.
+function parseBooksQuery(query) {
+  // Express turns a repeated parameter (?genre=a&genre=b) into an array
+  for (const [key, value] of Object.entries(query)) {
+    if (Array.isArray(value)) {
+      return { error: `Query parameter '${key}' must not be repeated` };
+    }
+  }
+
+  const filter = {};
+
+  if (query.genre !== undefined) {
+    if (!GENRES.includes(query.genre)) {
+      return { error: `Genre must be one of: ${GENRES.join(", ")}` };
+    }
+    filter.genre = query.genre;
+  }
+
+  if (query.read !== undefined) {
+    if (query.read !== "true" && query.read !== "false") {
+      return { error: "Read must be 'true' or 'false'" };
+    }
+    filter.read = query.read === "true";
+  }
+
+  if (query.author !== undefined) {
+    if (!isValidId(query.author)) {
+      return { error: "Author must be a valid author id" };
+    }
+    filter.author = query.author;
+  }
+
+  if (query.tag !== undefined) {
+    // Tags are stored trimmed and lower case, so normalise the search too
+    const tag = query.tag.trim().toLowerCase();
+    if (tag.length === 0) {
+      return { error: "Tag must not be empty" };
+    }
+    // Matching a single value against an array finds books that contain it
+    filter.tags = tag;
+  }
+
+  if (query.q !== undefined && query.q.trim() !== "") {
+    filter.title = { $regex: escapeRegex(query.q.trim()), $options: "i" };
+  }
+
+  const sortField = query.sort ?? "createdAt";
+  if (!SORT_FIELDS.includes(sortField)) {
+    return { error: `Sort must be one of: ${SORT_FIELDS.join(", ")}` };
+  }
+
+  const order = query.order ?? "asc";
+  if (order !== "asc" && order !== "desc") {
+    return { error: "Order must be 'asc' or 'desc'" };
+  }
+
+  const limit = parsePositiveInt(query.limit, 10);
+  if (limit === null || limit > 50) {
+    return { error: "Limit must be an integer between 1 and 50" };
+  }
+
+  const page = parsePositiveInt(query.page, 1);
+  if (page === null) {
+    return { error: "Page must be a positive integer" };
+  }
+
+  const direction = order === "asc" ? 1 : -1;
+
+  return {
+    filter,
+    // _id as a second key keeps the order stable between pages
+    sort: { [sortField]: direction, _id: direction },
+    skip: (page - 1) * limit,
+    limit,
+  };
 }
 
 // GET /api/authors — all authors sorted by name
@@ -186,66 +280,30 @@ app.delete("/api/authors/:id", async (req, res, next) => {
   }
 });
 
-// GET /api/books — list books with filtering, sorting, and pagination
+// GET /api/books — filtered, sorted and paged list; total in X-Total-Count
 app.get("/api/books", async (req, res, next) => {
   try {
-    const queryCheck = validateBooksQuery(req.query);
-    if (!queryCheck.valid) {
-      return res.status(400).json({ error: queryCheck.error });
+    const parsed = parseBooksQuery(req.query);
+    if (parsed.error) {
+      return res.status(400).json({ error: parsed.error });
     }
 
-    const { genre, read, q, sort, order, limit, page } = queryCheck.value;
-    const allBooks = await getAllBooks();
+    const { filter, sort, skip, limit } = parsed;
 
-    // Apply genre, read status, and case-insensitive title/author search filters
-    const filtered = allBooks.filter((book) => {
-      if (genre !== undefined && book.genre !== genre) {
-        return false;
-      }
-      if (read !== undefined && book.read !== read) {
-        return false;
-      }
-      if (q !== undefined && q.length > 0) {
-        const needle = q.toLowerCase();
-        const matchesTitle = book.title.toLowerCase().includes(needle);
-        const matchesAuthor = book.author.toLowerCase().includes(needle);
-        if (!matchesTitle && !matchesAuthor) {
-          return false;
-        }
-      }
-      return true;
-    });
+    // Run the page query and the count (same filter, before paging) at the same time
+    const [books, total] = await Promise.all([
+      Book.find(filter)
+        .sort(sort)
+        .skip(skip)
+        .limit(limit)
+        .populate("author", "name"),
+      Book.countDocuments(filter),
+    ]);
 
-    // Sort a shallow copy without mutating stored data
-    const sorted = [...filtered].sort((a, b) => {
-      if (sort === "rating") {
-        // Books without a rating always sort last regardless of sort order
-        if (a.rating === null && b.rating === null) return 0;
-        if (a.rating === null) return 1;
-        if (b.rating === null) return -1;
-        const diff = a.rating - b.rating;
-        return order === "asc" ? diff : -diff;
-      }
-
-      if (sort === "title" || sort === "author") {
-        const cmp = a[sort].localeCompare(b[sort], undefined, {
-          sensitivity: "base",
-        });
-        return order === "asc" ? cmp : -cmp;
-      }
-
-      // Numeric comparison for 'year' or default 'id'
-      const diff = a[sort] - b[sort];
-      return order === "asc" ? diff : -diff;
-    });
-
-    // Apply pagination
-    const startIndex = (page - 1) * limit;
-    const paginated = sorted.slice(startIndex, startIndex + limit);
-
-    return res.status(200).json(paginated);
+    res.set("X-Total-Count", String(total));
+    return res.status(200).json(books);
   } catch (err) {
-    return next(err);
+    return handleDbError(err, res, next);
   }
 });
 
