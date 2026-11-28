@@ -307,40 +307,50 @@ app.get("/api/books", async (req, res, next) => {
   }
 });
 
-// GET /api/stats — compute statistics dynamically from current books
+// GET /api/stats — statistics computed by MongoDB on every request
 app.get("/api/stats", async (req, res, next) => {
   try {
-    const allBooks = await getAllBooks();
-    const total = allBooks.length;
-    const read = allBooks.filter((book) => book.read).length;
-    const unread = total - read;
+    // Two aggregation pipelines run at the same time:
+    // one for the totals and one for the number of books per genre
+    const [totals, genres] = await Promise.all([
+      Book.aggregate([
+        {
+          $group: {
+            _id: null,
+            total: { $sum: 1 },
+            read: { $sum: { $cond: ["$read", 1, 0] } },
+            // $avg ignores null ratings and returns null when none is rated
+            averageRating: { $avg: "$rating" },
+          },
+        },
+      ]),
+      Book.aggregate([
+        { $group: { _id: "$genre", count: { $sum: 1 } } },
+        { $sort: { _id: 1 } },
+      ]),
+    ]);
 
-    const ratedBooks = allBooks.filter((book) => book.rating !== null);
-    const averageRating =
-      ratedBooks.length === 0
-        ? null
-        : Number(
-            (
-              ratedBooks.reduce((sum, book) => sum + book.rating, 0) /
-              ratedBooks.length
-            ).toFixed(2)
-          );
+    // With no books at all, $group returns an empty array
+    const summary = totals[0] ?? { total: 0, read: 0, averageRating: null };
 
-    // Count books per genre, including only genres with at least one book
+    // Only genres that have at least one book appear in the result
     const byGenre = {};
-    for (const book of allBooks) {
-      byGenre[book.genre] = (byGenre[book.genre] || 0) + 1;
+    for (const genre of genres) {
+      byGenre[genre._id] = genre.count;
     }
 
     return res.status(200).json({
-      total,
-      read,
-      unread,
-      averageRating,
+      total: summary.total,
+      read: summary.read,
+      unread: summary.total - summary.read,
+      averageRating:
+        summary.averageRating === null
+          ? null
+          : Number(summary.averageRating.toFixed(2)),
       byGenre,
     });
   } catch (err) {
-    return next(err);
+    return handleDbError(err, res, next);
   }
 });
 
