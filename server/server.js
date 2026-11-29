@@ -25,7 +25,7 @@ app.use(
 app.use(express.json());
 
 // Check that an id is a real 24-character hex ObjectId
-// (isValidObjectId would also accept any 12-character string)
+// (stricter than isValidObjectId: only an ObjectId or 24 hex characters)
 function isValidId(id) {
   return mongoose.isObjectIdOrHexString(id);
 }

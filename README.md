@@ -462,13 +462,59 @@ js
 What I see: besides the default _id_ index there is my index title_1_author_1. It covers the two fields title and author, has unique: true, and uses a collation with locale: 'en' and strength: 2. Strength 2 compares letters and accents but ignores upper/lower case, so Dune and dune by the same author count as the same book. This index is what produces the 11000 duplicate key error that the API turns into a 409 (section 5.5). (The authors collection has a similar unique index name_1 on the author name.)
 
 7. Reasoning questions
+7.1 Persistence
 
-To be added.
+Experiment (books counted with db.books.countDocuments() after each step): server restart → 9, docker compose down + up -d → 9, docker compose down -v + up -d → 0.
+
+Restarting the server changed nothing because the books now live in MongoDB, not in server memory. down removed the container and the network but not the volume, so the new container found the old data; down -v also printed Volume assignment9_mongo-data Removed, so the data was gone. The named volume in compose.yaml (mongo-data:/data/db, declared under the top-level volumes:) explains it: the data is stored in the volume, not in the container.
+
+7.2 unique
+
+Experiment: creating Dune a second time gave MongoServerError, code 11000 (E11000 duplicate key error ... index: title_1_author_1). unique is not a validator: Mongoose only uses it to build a unique index, and the database itself rejects the duplicate when it is inserted — that is why the error comes from the MongoDB server and not as a ValidationError. My helper handleDbError turns err.code === 11000 into a 409, without any search before the insert.
+
+7.3 Update validators
+
+Experiment (scratch script, Dune's year set to 2036): findByIdAndUpdate with no options → accepted, 2036 was stored; with runValidators: true → ValidationError: Year cannot be in the future; extra test, { rating: 4 } on Dune (which is read) with runValidators: true → wrongly rejected by the rating rule.
+
+Without options, findByIdAndUpdate skips validation completely. Even with runValidators, this in an update validator is not the document, so a rule that needs another field (read) cannot work. find → change → save() validates the whole document, so the rating rule works when only read or only rating is sent.
+
+7.4 Not found vs invalid
+
+A malformed id (abc) is not an ObjectId at all, while a well-formed id (000000000000000000000000) is a correct ObjectId that matches no document. With a malformed id Mongoose cannot cast the value and throws a CastError; with a well-formed id the query runs and findById returns null. My API answers 400 for a malformed id (checked first with isObjectIdOrHexString, and a CastError would also become 400) and 404 for null (sections 5.8 and 5.9).
+
+7.5 Embedding vs referencing
+
+Tags are embedded because they are small strings that belong only to one book and are always read with it, so one query gives everything. The author is referenced because one author is shared by many books and has its own data and API resource; embedding would copy the author into every book and a name change would have to update all of them. If tags got their own data (e.g. a description) and a page to manage them, I would move them into a referenced tags collection.
+
+7.6 Integrity and populate
+
+Experiment: with the Book.exists check commented out, deleting Stephen Hawking (who has books) returned 204, and then GET /api/books/<The Universe in a Nutshell> returned the book with "author": null. MongoDB has no foreign keys, so the book still stores the deleted author's ObjectId (a dangling reference) and populate finds nothing for it — that is why my own check is needed. With mongoose.set("debug", true), a list of ten books with .populate("author", "name") sent two queries: one books.find and one authors.find({ _id: { $in: [...] } }) with only the name field. So populate collects the distinct author ids of the page, fetches them in a single query and puts each author into its books in JavaScript.
+
+7.7 Secrets and configuration
+
+The real connection string is only in server/.env, which is in .gitignore and never committed. server/.env.example (committed) has only the local default mongodb://127.0.0.1:27017/readinglist, and server.js / seed.js use the same local default as a fallback, without any password. Because the code reads process.env.MONGODB_URI and the scripts load --env-file=.env, a classmate copies .env.example to .env and changes that one line (for example to an Atlas string); a hosted server just sets the MONGODB_URI environment variable — no code changes.
 
 8. Self-study notes
 
-To be added.
+Case-insensitive title uniqueness. I used a compound unique index on { title: 1, author: 1 } with a collation { locale: "en", strength: 2 } (bookSchema.index(...) in Book.js). Strength 1 compares only base letters, strength 2 also compares accents, strength 3 (the default) also compares upper/lower case — so strength 2 ignores case. I tested it: creating homage to catalonia after Homage to Catalonia (section 5.5), and a PATCH that renamed Dune to children of dune (same author as Children of Dune), both gave 409. The index is visible in getIndexes() (section 6.3). Because indexes are only created when the model is initialised, the server calls Author.init() and Book.init() before it listens.
+
+Statistics with the aggregation pipeline. GET /api/stats runs two pipelines with Promise.all: one $group with _id: null that computes total, read ($sum of $cond) and averageRating ($avg), and one $group by $genre for byGenre. I chose this instead of loading every book into JavaScript because MongoDB does the counting and only sends back a few numbers, which still works when there are many books. $avg skips null ratings and returns null when no book is rated, which is exactly the rule for averageRating. When there are no books at all, $group returns an empty array, so the code falls back to zeros.
+
+mongoose.isValidObjectId vs mongoose.isObjectIdOrHexString. According to the documentation, isObjectIdOrHexString returns true only for an ObjectId instance or a 24-character hex string. isValidObjectId is looser: it asks whether Mongoose could cast the value to an ObjectId, and older versions accepted any 12-character string because an ObjectId is just 12 bytes. In my test with the installed version both returned true for a real id and false for "abc", "aaaaaaaaaaaa" and "123456789012" (newer versions of the bson library no longer turn 12-character strings into ObjectIds). I still use isObjectIdOrHexString because it states exactly the rule I want for a URL id: 24 hex characters.
+
+Mongoose debug option. mongoose.set("debug", true) prints every command Mongoose sends. It showed that populate adds just one extra authors.find with $in for the whole page (section 7.6), and it also showed the createIndex calls made by Model.init().
+
+lean(). A normal query returns Mongoose documents; .lean() returns plain JavaScript objects straight from MongoDB. It is faster, but the plain object has no toJSON method, so my shared transform does not run. In my test, JSON.stringify of the normal document gave "id": "..." without __v, while the lean result had "_id": "..." and "__v": 0. If I sent a lean result with res.json(), _id would leak to the client — that is why the routes do not use lean().
+
+Reading MongoDB logs. docker compose logs mongo prints the container's output; docker compose logs -f mongo keeps following it and --tail 20 shows only the last lines. MongoDB 8 writes structured JSON log lines (for example when connections are accepted or indexes are built), which helps to see whether the server really reached the database.
+
+Other things I had to look up. Escaping the search text before building a RegExp (otherwise ?q=. matches every title — section 4 and my test returned 0 results); CORS exposedHeaders so that the browser lets the client read X-Total-Count; Promise.all to run the page query and countDocuments at the same time; and MongoDB's sort order, where null is smaller than any number.
 
 9. Challenges
-
-To be added.
+Docker was not running. After a break the server printed Could not connect to MongoDB: connect ECONNREFUSED 127.0.0.1:27017 and exited, and the client showed "Failed to fetch". Starting Docker Desktop and docker compose up -d, then the server again, fixed it. It also showed that connect-before-listen works.
+Two npm run dev commands. The client and the server both use npm run dev, so at first I restarted the client (Vite, port 5173) instead of the server (port 3000). Keeping one terminal per process helped.
+OneDrive and node --watch. My project is in a OneDrive folder. OneDrive sometimes touched files in node_modules, node --watch treated that as a change and restarted the server. While I collected the curl evidence, half of the requests hit the server during such a restart and got no answer. I ran them again with npm start (without --watch).
+curl on Windows. In PowerShell curl is an alias and JSON quotes are handled differently, so I ran the curl requests in Command Prompt with escaped quotes (\").
+Update validators. My first idea for PATCH was findByIdAndUpdate, but the experiment in 7.3 showed that without options it skips validation, and with runValidators my rating rule breaks because this is not the document. find → change → save() solved both.
+VS Code and git restore. During the integrity experiment I edited server.js right after a git restore; VS Code did not save the file until I accepted Overwrite, so the server still ran the old code and answered 409.
+Reading X-Total-Count in the browser. The header was visible in curl but not in the client until I added it to exposedHeaders in the CORS options.
