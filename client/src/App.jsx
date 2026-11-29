@@ -42,11 +42,24 @@ function App() {
   const [authorSubmitting, setAuthorSubmitting] = useState(false);
   const [busyAuthorId, setBusyAuthorId] = useState(null);
   const [error, setError] = useState("");
+    // Per-field messages of a 400 validation error ("details" from the server)
+  const [errorDetails, setErrorDetails] = useState([]);
+
+  // Show the server's message and, for a 400, its list of details
+  const showError = (err, fallback) => {
+    setError(err.message || fallback);
+    setErrorDetails(err.details ?? []);
+  };
+
+  const clearError = () => {
+    setError("");
+    setErrorDetails([]);
+  };
 
     const loadLibraryData = useCallback(
     async (signal) => {
       setLoading(true);
-      setError("");
+      clearError();
 
       try {
         const [booksResult, statsData] = await Promise.all([
@@ -68,7 +81,7 @@ function App() {
         if (err.name === "AbortError") {
           return;
         }
-        setError(err.message || "Failed to load reading list data.");
+        showError(err, "Failed to load reading list data.");
       } finally {
         if (!signal?.aborted) {
           setLoading(false);
@@ -96,7 +109,7 @@ function App() {
       if (err.name === "AbortError") {
         return;
       }
-      setError(err.message || "Failed to load authors.");
+      showError(err, "Failed to load authors.");
     }
   }, []);
 
@@ -126,7 +139,7 @@ function App() {
  
   const handleFormSubmit = async (payload, bookId) => {
     setSubmitting(true);
-    setError("");
+    clearError();
 
     try {
       if (bookId !== null) {
@@ -138,7 +151,7 @@ function App() {
       await loadLibraryData();
       return true;
     } catch (err) {
-      setError(err.message || "Failed to save book.");
+      showError(err, "Failed to save book.");
       return false;
     } finally {
       setSubmitting(false);
@@ -148,7 +161,7 @@ function App() {
   const handleToggleRead = async (book) => {
     const nextRead = !book.read;
     setBusyBookId(book.id);
-    setError("");
+    clearError();
 
     try {
       await patchBook(book.id, {
@@ -157,7 +170,7 @@ function App() {
       });
       await loadLibraryData();
     } catch (err) {
-      setError(err.message || "Failed to update read status.");
+      showError(err, "Failed to update read status.");
     } finally {
       setBusyBookId(null);
     }
@@ -165,13 +178,13 @@ function App() {
 
   const handleChangeRating = async (bookId, nextRating) => {
     setBusyBookId(bookId);
-    setError("");
+    clearError();
 
     try {
       await patchBook(bookId, { rating: nextRating });
       await loadLibraryData();
     } catch (err) {
-      setError(err.message || "Failed to update rating.");
+      showError(err, "Failed to update rating.");
     } finally {
       setBusyBookId(null);
     }
@@ -180,7 +193,7 @@ function App() {
     // Create an author, then reload the list from the server
   const handleAddAuthor = async (authorData) => {
     setAuthorSubmitting(true);
-    setError("");
+    clearError();
 
     try {
       await createAuthor(authorData);
@@ -188,7 +201,7 @@ function App() {
       return true;
     } catch (err) {
       // A 409 (duplicate name) arrives here with the server's message
-      setError(err.message || "Failed to add author.");
+      showError(err, "Failed to add author.");
       return false;
     } finally {
       setAuthorSubmitting(false);
@@ -198,7 +211,7 @@ function App() {
   // Delete an author; the server answers 409 if the author still has books
   const handleDeleteAuthor = async (authorId) => {
     setBusyAuthorId(authorId);
-    setError("");
+    clearError();
 
     try {
       await deleteAuthor(authorId);
@@ -208,7 +221,7 @@ function App() {
       }
       await loadAuthors();
     } catch (err) {
-      setError(err.message || "Failed to delete author.");
+      showError(err, "Failed to delete author.");
     } finally {
       setBusyAuthorId(null);
     }
@@ -216,7 +229,7 @@ function App() {
 
   const handleDeleteBook = async (bookId) => { 
     setBusyBookId(bookId);
-    setError("");
+    clearError();
 
     try {
       await deleteBook(bookId);
@@ -225,7 +238,7 @@ function App() {
       }
       await loadLibraryData();
     } catch (err) {
-      setError(err.message || "Failed to delete book.");
+      showError(err, "Failed to delete book.");
     } finally {
       setBusyBookId(null);
     }
@@ -238,7 +251,7 @@ function App() {
       </header>
 
       {error && (
-        <p
+        <div
           role="alert"
           style={{
             padding: "0.75rem 1rem",
@@ -247,8 +260,15 @@ function App() {
             borderRadius: "6px",
           }}
         >
-          {error}
-        </p>
+          <p style={{ margin: 0 }}>{error}</p>
+          {errorDetails.length > 0 && (
+            <ul style={{ margin: "0.5rem 0 0" }}>
+              {errorDetails.map((detail) => (
+                <li key={detail}>{detail}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       <Stats stats={stats} loading={loading} />
