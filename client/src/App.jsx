@@ -7,7 +7,8 @@ import {
   patchBook,
   replaceBook,
 } from "./api/books.js";
-import { getAuthors } from "./api/authors.js";
+import { createAuthor, deleteAuthor, getAuthors } from "./api/authors.js";
+import AuthorManager from "./components/AuthorManager.jsx";
 import BookForm from "./components/BookForm.jsx";
 import BookList from "./components/BookList.jsx";
 import Controls from "./components/Controls.jsx";
@@ -17,6 +18,8 @@ const DEFAULT_FILTERS = {
   q: "",
   genre: "all",
   read: "all",
+  author: "all",
+  tag: "",
   sort: "createdAt",
   order: "asc",
 };
@@ -31,6 +34,8 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [busyBookId, setBusyBookId] = useState(null);
+  const [authorSubmitting, setAuthorSubmitting] = useState(false);
+  const [busyAuthorId, setBusyAuthorId] = useState(null);
   const [error, setError] = useState("");
 
   const loadLibraryData = useCallback(
@@ -154,7 +159,44 @@ function App() {
     }
   };
 
-  const handleDeleteBook = async (bookId) => {
+    // Create an author, then reload the list from the server
+  const handleAddAuthor = async (authorData) => {
+    setAuthorSubmitting(true);
+    setError("");
+
+    try {
+      await createAuthor(authorData);
+      await loadAuthors();
+      return true;
+    } catch (err) {
+      // A 409 (duplicate name) arrives here with the server's message
+      setError(err.message || "Failed to add author.");
+      return false;
+    } finally {
+      setAuthorSubmitting(false);
+    }
+  };
+
+  // Delete an author; the server answers 409 if the author still has books
+  const handleDeleteAuthor = async (authorId) => {
+    setBusyAuthorId(authorId);
+    setError("");
+
+    try {
+      await deleteAuthor(authorId);
+      // Clear the author filter if it pointed to the deleted author
+      if (filters.author === authorId) {
+        setFilters((prev) => ({ ...prev, author: "all" }));
+      }
+      await loadAuthors();
+    } catch (err) {
+      setError(err.message || "Failed to delete author.");
+    } finally {
+      setBusyAuthorId(null);
+    }
+  };
+
+  const handleDeleteBook = async (bookId) => { 
     setBusyBookId(bookId);
     setError("");
 
@@ -197,11 +239,20 @@ function App() {
         authors={authors}
         editingBook={editingBook}
         onSubmit={handleFormSubmit}
-        onCancelEdit={() => setEditingBook(null)}
+        onCancelEdit={() => setEditingBook(null)} 
         submitting={submitting}
       />
       <hr />
+      <AuthorManager
+        authors={authors}
+        onAddAuthor={handleAddAuthor}
+        onDeleteAuthor={handleDeleteAuthor}
+        submitting={authorSubmitting}
+        busyAuthorId={busyAuthorId}
+      />
+      <hr />
       <Controls
+        authors={authors}
         filters={filters}
         onFilterChange={handleFilterChange}
         onReset={handleResetFilters}

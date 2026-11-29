@@ -7,7 +7,7 @@ const GENRE_OPTIONS = [
   "other",
 ];
 
-function Controls({ filters, onFilterChange, onReset }) {
+function Controls({ authors, filters, onFilterChange, onReset }) {
   const handleChange = (event) => {
     const { name, value } = event.target;
     onFilterChange(name, value);
@@ -17,6 +17,8 @@ function Controls({ filters, onFilterChange, onReset }) {
     filters.q !== "" ||
     filters.genre !== "all" ||
     filters.read !== "all" ||
+    filters.author !== "all" ||
+    filters.tag !== "" ||
     filters.sort !== "createdAt" ||
     filters.order !== "asc";
 
@@ -55,6 +57,32 @@ function Controls({ filters, onFilterChange, onReset }) {
             <option value="false">Unread</option>
           </select>
         </label>
+
+
+
+        <label>
+          Author
+          <select name="author" value={filters.author} onChange={handleChange}>
+            <option value="all">All Authors</option>
+            {authors.map((author) => (
+              <option key={author.id} value={author.id}>
+                {author.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label>
+          Tag
+          <input
+            type="text"
+            name="tag"
+            value={filters.tag}
+            onChange={handleChange}
+            placeholder="e.g. classic"
+          />
+        </label>
+        
 
         <label>
           Sort By
