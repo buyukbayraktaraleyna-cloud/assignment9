@@ -1,5 +1,6 @@
 function BookList({
   books,
+  total,
   loading,
   busyBookId,
   onToggleRead,
@@ -17,7 +18,7 @@ function BookList({
 
   return (
     <section aria-label="Book list" className="list-panel">
-      <h2>Books ({books.length})</h2>
+       <h2>Books ({total})</h2>
 
       {books.length === 0 ? (
         <p className="empty-state">No books found matching your criteria.</p>

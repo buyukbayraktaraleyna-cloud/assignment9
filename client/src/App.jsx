@@ -12,6 +12,7 @@ import AuthorManager from "./components/AuthorManager.jsx";
 import BookForm from "./components/BookForm.jsx";
 import BookList from "./components/BookList.jsx";
 import Controls from "./components/Controls.jsx";
+import Pagination from "./components/Pagination.jsx";
 import Stats from "./components/Stats.jsx";
 
 const DEFAULT_FILTERS = {
@@ -23,10 +24,14 @@ const DEFAULT_FILTERS = {
   sort: "createdAt",
   order: "asc",
 };
+// Number of books shown on one page
+const PAGE_SIZE = 5;
 
 function App() {
   const [books, setBooks] = useState([]);
   const [authors, setAuthors] = useState([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [stats, setStats] = useState(null);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [editingBook, setEditingBook] = useState(null);
@@ -38,17 +43,26 @@ function App() {
   const [busyAuthorId, setBusyAuthorId] = useState(null);
   const [error, setError] = useState("");
 
-  const loadLibraryData = useCallback(
+    const loadLibraryData = useCallback(
     async (signal) => {
       setLoading(true);
       setError("");
 
       try {
         const [booksResult, statsData] = await Promise.all([
-          getBooks(filters, signal),
+          getBooks({ ...filters, page, limit: PAGE_SIZE }, signal),
           getStats(signal),
         ]);
+
+        // If the current page became empty (for example after deleting
+        // its last book), go back to the last page that still has books
+        if (booksResult.books.length === 0 && page > 1) {
+          setPage(Math.max(1, Math.ceil(booksResult.total / PAGE_SIZE)));
+          return;
+        }
+
         setBooks(booksResult.books);
+        setTotal(booksResult.total);
         setStats(statsData);
       } catch (err) {
         if (err.name === "AbortError") {
@@ -61,7 +75,7 @@ function App() {
         }
       }
     },
-    [filters]
+    [filters, page]
   );
 
   useEffect(() => {
@@ -95,17 +109,21 @@ function App() {
     };
   }, [loadAuthors]);
 
-  const handleFilterChange = (name, value) => {
+    const handleFilterChange = (name, value) => {
     setFilters((prev) => ({
       ...prev,
       [name]: value,
     }));
+    // A new filter starts again from the first page
+    setPage(1);
   };
 
   const handleResetFilters = () => {
     setFilters(DEFAULT_FILTERS);
+    setPage(1);
   };
 
+ 
   const handleFormSubmit = async (payload, bookId) => {
     setSubmitting(true);
     setError("");
@@ -260,12 +278,20 @@ function App() {
       <hr />
       <BookList
         books={books}
+        total={total}
         loading={loading}
         busyBookId={busyBookId}
         onToggleRead={handleToggleRead}
         onChangeRating={handleChangeRating}
         onEdit={(book) => setEditingBook(book)}
         onDelete={handleDeleteBook}
+      />
+       <Pagination
+        page={page}
+        totalPages={Math.max(1, Math.ceil(total / PAGE_SIZE))}
+        total={total}
+        onPageChange={setPage}
+        disabled={loading}
       />
     </main>
   );
