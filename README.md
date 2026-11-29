@@ -139,7 +139,260 @@ Books without a rating when sorting by rating: MongoDB treats null as smaller th
 
 5. Testing evidence (curl)
 
-To be added.
+All requests were made on Windows (Command Prompt) against a freshly seeded database (npm run seed). The ids come from the seed data of that run. curl --include prints the status line, the headers and the body.
+
+#	Request	Expected
+1	GET /api/stats before a change	200
+2	List with a combination of query parameters	200
+3	One book with the populated author	200
+4	Create a book	201
+5	Duplicate book, title in different case	409
+6	Invalid body	400
+7	A rating sent for a book that is not read	400
+8	Malformed id	400
+9	Well-formed id that does not exist	404
+10	A book with an author id that does not exist	400
+11	Delete an author who still has books	409
+12	Delete a book	204
+13	The same delete repeated	404
+14	GET /api/stats after the changes	200
+5.1 GET /api/stats before a change (200)
+bat
+curl --include http://localhost:3000/api/stats
+http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 111
+ETag: W/"6f-Wl5WSRDIam1kVKGUmA0wdwWmiIs"
+Date: Sun, 29 Nov 2026 16:15:57 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"total":9,"read":4,"unread":5,"averageRating":4.5,"byGenre":{"fantasy":3,"fiction":3,"history":1,"science":2}}
+5.2 List with a combination of query parameters (200, X-Total-Count)
+bat
+curl --include "http://localhost:3000/api/books?genre=fiction&read=true&sort=year"
+http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+X-Total-Count: 2
+Content-Type: application/json; charset=utf-8
+Content-Length: 540
+ETag: W/"21c-/wKmeEFSudoCmzhHa5/4xxjmKuE"
+Date: Sun, 29 Nov 2026 16:15:57 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+[{"id":"6b0c4f49b493e3a6446fb5d1","title":"Animal Farm","author":{"id":"6b0c4f49b493e3a6446fb5c9","name":"George Orwell"},"year":1945,"genre":"fiction","read":true,"rating":4,"tags":[],"createdAt":"2026-11-29T16:14:01.227Z","updatedAt":"2026-11-29T16:14:01.227Z"},{"id":"6b0c4f49b493e3a6446fb5d0","title":"1984","author":{"id":"6b0c4f49b493e3a6446fb5c9","name":"George Orwell"},"year":1949,"genre":"fiction","read":true,"rating":5,"tags":["dystopia","classic"],"createdAt":"2026-11-29T16:14:01.227Z","updatedAt":"2026-11-29T16:14:01.227Z"}]
+5.3 One book with the populated author (200)
+bat
+curl --include http://localhost:3000/api/books/6b0c4f49b493e3a6446fb5ce
+http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 272
+ETag: W/"110-dl8rHPqoeKMqmkeWbs6DnUbbz4I"
+Date: Sun, 29 Nov 2026 16:15:57 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"id":"6b0c4f49b493e3a6446fb5ce","title":"Dune","author":{"id":"6b0c4f49b493e3a6446fb5c8","name":"Frank Herbert"},"year":1965,"genre":"fantasy","read":true,"rating":5,"tags":["classic","space"],"createdAt":"2026-11-29T16:14:01.227Z","updatedAt":"2026-11-29T16:14:01.227Z"}
+5.4 Create a book (201 with Location header)
+bat
+curl --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" -d "{\"title\":\"Homage to Catalonia\",\"author\":\"6b0c4f49b493e3a6446fb5c9\",\"year\":1938,\"genre\":\"history\",\"tags\":[\"Spain\",\"  War \"]}"
+http
+HTTP/1.1 201 Created
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Location: /api/books/6b0c4fbd1655a8e7d4f7c518
+Content-Type: application/json; charset=utf-8
+Content-Length: 287
+ETag: W/"11f-Hmdt39NJY/LTuBv7RMheRdEChVo"
+Date: Sun, 29 Nov 2026 16:15:57 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"id":"6b0c4fbd1655a8e7d4f7c518","title":"Homage to Catalonia","author":{"id":"6b0c4f49b493e3a6446fb5c9","name":"George Orwell"},"year":1938,"genre":"history","read":false,"rating":null,"tags":["spain","war"],"createdAt":"2026-11-29T16:15:57.440Z","updatedAt":"2026-11-29T16:15:57.440Z"}
+5.5 Duplicate book, title in different case (409 from the unique index)
+bat
+curl --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" -d "{\"title\":\"homage to catalonia\",\"author\":\"6b0c4f49b493e3a6446fb5c9\",\"year\":1938}"
+http
+HTTP/1.1 409 Conflict
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 64
+ETag: W/"40-Y8ZVtnRDFrTFCmvse+K/kdGoMVg"
+Date: Sun, 29 Nov 2026 16:15:57 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"A book with the same title and author already exists"}
+5.6 Invalid body (400 with details)
+bat
+curl --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" -d "{\"title\":\"   \",\"author\":\"6b0c4f49b493e3a6446fb5c9\",\"year\":3000,\"genre\":\"poetry\",\"tags\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"]}"
+http
+HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 204
+ETag: W/"cc-pkMjI1Vy3ir7rt3kkbxgsMhXrgc"
+Date: Sun, 29 Nov 2026 16:17:31 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Validation failed","details":["Title is required","Year cannot be in the future","Genre must be one of: fiction, non-fiction, science, history, fantasy, other","A book can have at most 5 tags"]}
+5.7 A rating sent for a book that is not read (400)
+bat
+curl --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" -d "{\"title\":\"Burmese Days\",\"author\":\"6b0c4f49b493e3a6446fb5c9\",\"year\":1934,\"read\":false,\"rating\":4}"
+http
+HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 90
+ETag: W/"5a-xkH4zhGf9xWGFS6LSCD165u0nuc"
+Date: Sun, 29 Nov 2026 16:17:32 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Validation failed","details":["A rating is allowed only when the book is read"]}
+5.8 Malformed id (400)
+bat
+curl --include http://localhost:3000/api/books/abc
+http
+HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 27
+ETag: W/"1b-goxCJhkaRe4RNY94h7BDI5WMAnE"
+Date: Sun, 29 Nov 2026 16:17:32 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Invalid book id"}
+5.9 Well-formed id that does not exist (404)
+bat
+curl --include http://localhost:3000/api/books/000000000000000000000000
+http
+HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 26
+ETag: W/"1a-9K7Ys+5Z9m3qczPTmMk82VGBL7g"
+Date: Sun, 29 Nov 2026 16:17:32 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Book not found"}
+5.10 A book with an author id that does not exist (400)
+bat
+curl --include -X POST http://localhost:3000/api/books -H "Content-Type: application/json" -d "{\"title\":\"Ghost Book\",\"author\":\"000000000000000000000000\",\"year\":2000}"
+http
+HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 33
+ETag: W/"21-jqjIm7gflH5qz/cWGbdYXRXiACw"
+Date: Sun, 29 Nov 2026 16:17:32 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Author does not exist"}
+5.11 Delete an author who still has books (409)
+bat
+curl --include -X DELETE http://localhost:3000/api/authors/6b0c4f49b493e3a6446fb5c9
+http
+HTTP/1.1 409 Conflict
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 55
+ETag: W/"37-D353Pe7P6Ls2vHxJ8x42via4/yc"
+Date: Sun, 29 Nov 2026 16:17:32 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Cannot delete an author who still has books"}
+5.12 Delete a book (204, no body)
+bat
+curl --include -X DELETE http://localhost:3000/api/books/6b0c4f49b493e3a6446fb5d6
+http
+HTTP/1.1 204 No Content
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Date: Sun, 29 Nov 2026 16:17:32 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+5.13 The same delete repeated (404)
+bat
+curl --include -X DELETE http://localhost:3000/api/books/6b0c4f49b493e3a6446fb5d6
+http
+HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 26
+ETag: W/"1a-9K7Ys+5Z9m3qczPTmMk82VGBL7g"
+Date: Sun, 29 Nov 2026 16:17:32 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Book not found"}
+5.14 GET /api/stats after the changes (200)
+bat
+curl --include http://localhost:3000/api/stats
+http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 111
+ETag: W/"6f-/vCXfmATGVi5b96qME5F5+0gnBQ"
+Date: Sun, 29 Nov 2026 16:17:32 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"total":9,"read":4,"unread":5,"averageRating":4.5,"byGenre":{"fantasy":3,"fiction":2,"history":2,"science":2}}
+
+Between 5.1 and 5.14 one book was added (Homage to Catalonia, history) and one was deleted (To Kill a Mockingbird, fiction): the total stays 9, but byGenre changes from fiction: 3, history: 1 to fiction: 2, history: 2. The statistics are computed from the database on every request.
 
 6. Testing evidence (mongosh)
 
