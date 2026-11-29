@@ -396,7 +396,70 @@ Between 5.1 and 5.14 one book was added (Homage to Catalonia, history) and one w
 
 6. Testing evidence (mongosh)
 
-To be added.
+The commands were run inside the container with docker compose exec, on the same seeded database as section 5.
+
+6.1 db.books.findOne() — how the author is stored in the book document
+bat
+docker compose exec mongo mongosh readinglist --quiet --eval "db.books.findOne({ title: 'Dune' })"
+js
+{
+  _id: ObjectId('6b0c4f49b493e3a6446fb5ce'),
+  title: 'Dune',
+  author: ObjectId('6b0c4f49b493e3a6446fb5c8'),
+  year: 1965,
+  genre: 'fantasy',
+  read: true,
+  rating: 5,
+  tags: [ 'classic', 'space' ],
+  __v: 0,
+  createdAt: ISODate('2026-11-29T16:14:01.227Z'),
+  updatedAt: ISODate('2026-11-29T16:14:01.227Z')
+}
+
+What I see: in the database the book does not contain the author's name. The author field only holds an ObjectId (...fb5c8), which is a reference to a document in the authors collection. The { "id", "name" } object that the API returns is created later by populate. The tags array, on the other hand, is embedded: the strings are stored directly inside the book, already trimmed and in lower case. The document also shows what the API hides: the raw _id, the version key __v, and the createdAt / updatedAt dates added by timestamps. In the API response _id is renamed to id and __v is removed by the shared toJSON transform.
+
+6.2 db.authors.findOne()
+bat
+docker compose exec mongo mongosh readinglist --quiet --eval "db.authors.findOne({ name: 'Frank Herbert' })"
+js
+{
+  _id: ObjectId('6b0c4f49b493e3a6446fb5c8'),
+  name: 'Frank Herbert',
+  born: 1920,
+  __v: 0,
+  createdAt: ISODate('2026-11-29T16:14:01.221Z'),
+  updatedAt: ISODate('2026-11-29T16:14:01.221Z')
+}
+
+What I see: the _id of Frank Herbert (...fb5c8) is exactly the value stored in the author field of Dune above. This is how the two collections are connected. The author document does not know anything about its books — that is why the server has to check Book.exists({ author }) itself before deleting an author.
+
+6.3 db.books.getIndexes() — the unique index
+bat
+docker compose exec mongo mongosh readinglist --quiet --eval "db.books.getIndexes()"
+js
+[
+  { v: 2, key: { _id: 1 }, name: '_id_' },
+  {
+    v: 2,
+    key: { title: 1, author: 1 },
+    name: 'title_1_author_1',
+    unique: true,
+    collation: {
+      locale: 'en',
+      caseLevel: false,
+      caseFirst: 'off',
+      strength: 2,
+      numericOrdering: false,
+      alternate: 'non-ignorable',
+      maxVariable: 'punct',
+      normalization: false,
+      backwards: false,
+      version: '57.1'
+    }
+  }
+]
+
+What I see: besides the default _id_ index there is my index title_1_author_1. It covers the two fields title and author, has unique: true, and uses a collation with locale: 'en' and strength: 2. Strength 2 compares letters and accents but ignores upper/lower case, so Dune and dune by the same author count as the same book. This index is what produces the 11000 duplicate key error that the API turns into a 409 (section 5.5). (The authors collection has a similar unique index name_1 on the author name.)
 
 7. Reasoning questions
 
