@@ -42,6 +42,10 @@ function BookList({
                   <p className="book-meta">
                     by {book.author?.name ?? "Unknown author"} ({book.year})
                   </p>
+                  
+                  {book.tags.length > 0 && (
+                    <p className="book-tags">Tags: {book.tags.join(", ")}</p>
+                  )}
                 </div>
 
                 <div className="book-actions">

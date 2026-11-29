@@ -16,9 +16,18 @@ const INITIAL_FORM = {
   genre: "fiction",
   read: false,
   rating: "",
+  tags: "",
 };
 
-function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
+// Turn "classic, Space ,  " into ["classic", "Space"]; the server lower-cases them
+function parseTags(text) {
+  return text
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter((tag) => tag !== "");
+}
+
+function BookForm({ authors, editingBook, onSubmit, onCancelEdit, submitting }) {
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [validationError, setValidationError] = useState("");
 
@@ -27,11 +36,13 @@ function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
     if (editingBook) {
       setFormData({
         title: editingBook.title,
-        author: editingBook.author,
+        // The author arrives populated as { id, name }; the select needs the id
+        author: editingBook.author?.id ?? "",
         year: editingBook.year,
         genre: editingBook.genre,
         read: editingBook.read,
         rating: editingBook.rating !== null ? String(editingBook.rating) : "",
+        tags: (editingBook.tags ?? []).join(", "),
       });
     } else {
       setFormData(INITIAL_FORM);
@@ -64,7 +75,6 @@ function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
     setValidationError("");
 
     const trimmedTitle = formData.title.trim();
-    const trimmedAuthor = formData.author.trim();
     const numericYear = Number(formData.year);
     const currentYear = new Date().getFullYear();
 
@@ -73,8 +83,8 @@ function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
       return;
     }
 
-    if (trimmedAuthor.length < 1 || trimmedAuthor.length > 100) {
-      setValidationError("Author must be between 1 and 100 characters.");
+    if (formData.author === "") {
+      setValidationError("Please choose an author.");
       return;
     }
 
@@ -91,7 +101,7 @@ function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
 
     const payload = {
       title: trimmedTitle,
-      author: trimmedAuthor,
+      author: formData.author,
       year: numericYear,
       genre: formData.genre,
       read: formData.read,
@@ -99,6 +109,7 @@ function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
         formData.read && formData.rating !== ""
           ? Number(formData.rating)
           : null,
+      tags: parseTags(formData.tags),
     };
 
     const success = await onSubmit(payload, editingBook?.id ?? null);
@@ -109,7 +120,7 @@ function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
 
   return (
     <section aria-label="Book form" className="form-panel">
-      <h2>{editingBook ? `Edit Book #${editingBook.id}` : "Add a New Book"}</h2>
+      <h2>{editingBook ? `Edit "${editingBook.title}"` : "Add a New Book"}</h2>
 
       {validationError && (
         <p role="alert" className="error-banner">
@@ -134,15 +145,19 @@ function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
 
           <label>
             Author
-            <input
-              type="text"
+            <select
               name="author"
               value={formData.author}
               onChange={handleChange}
-              maxLength={100}
               required
-              placeholder="e.g. Ursula K. Le Guin"
-            />
+            >
+              <option value="">Select an author</option>
+              {authors.map((author) => (
+                <option key={author.id} value={author.id}>
+                  {author.name}
+                </option>
+              ))}
+            </select>
           </label>
 
           <label>
@@ -198,6 +213,17 @@ function BookForm({ editingBook, onSubmit, onCancelEdit, submitting }) {
               <option value="4">4 - Very Good</option>
               <option value="5">5 - Excellent</option>
             </select>
+          </label>
+
+          <label>
+            Tags (comma-separated)
+            <input
+              type="text"
+              name="tags"
+              value={formData.tags}
+              onChange={handleChange}
+              placeholder="e.g. classic, space"
+            />
           </label>
         </div>
 

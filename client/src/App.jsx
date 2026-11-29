@@ -7,6 +7,7 @@ import {
   patchBook,
   replaceBook,
 } from "./api/books.js";
+import { getAuthors } from "./api/authors.js";
 import BookForm from "./components/BookForm.jsx";
 import BookList from "./components/BookList.jsx";
 import Controls from "./components/Controls.jsx";
@@ -22,6 +23,7 @@ const DEFAULT_FILTERS = {
 
 function App() {
   const [books, setBooks] = useState([]);
+  const [authors, setAuthors] = useState([]);
   const [stats, setStats] = useState(null);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [editingBook, setEditingBook] = useState(null);
@@ -65,6 +67,28 @@ function App() {
       controller.abort();
     };
   }, [loadLibraryData]);
+
+    // Load the authors for the select in the book form
+  const loadAuthors = useCallback(async (signal) => {
+    try {
+      const data = await getAuthors(signal);
+      setAuthors(data);
+    } catch (err) {
+      if (err.name === "AbortError") {
+        return;
+      }
+      setError(err.message || "Failed to load authors.");
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadAuthors(controller.signal);
+
+    return () => {
+      controller.abort();
+    };
+  }, [loadAuthors]);
 
   const handleFilterChange = (name, value) => {
     setFilters((prev) => ({
@@ -170,6 +194,7 @@ function App() {
       <Stats stats={stats} loading={loading} />
       <hr />
       <BookForm
+        authors={authors}
         editingBook={editingBook}
         onSubmit={handleFormSubmit}
         onCancelEdit={() => setEditingBook(null)}
