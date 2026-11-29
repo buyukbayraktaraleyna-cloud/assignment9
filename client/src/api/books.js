@@ -1,45 +1,8 @@
-// Read the API base URL from Vite environment variables
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
+import { request } from "./request.js";
 
-// Shared helper for all API requests
-async function request(path, options = {}) {
-  const { body, signal, ...restOptions } = options;
-
-  const headers = {
-    ...restOptions.headers,
-  };
-
-  // Set Content-Type header ONLY when a request body is present
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
-  }
-
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...restOptions,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal,
-  });
-
-  // Handle 204 No Content responses before attempting to parse JSON
-  if (response.status === 204) {
-    return null;
-  }
-
-  const data = await response.json();
-
-  // Convert server error responses ({ error: "..." }) into a thrown Error
-  if (!response.ok) {
-    throw new Error(
-      data.error || `Request failed with status ${response.status}`
-    );
-  }
-
-  return data;
-}
-
-// Fetch filtered and sorted books using URLSearchParams for safe encoding
-export function getBooks(filters = {}, signal) {
+// Fetch one page of books; returns { books, total } where total comes
+// from the X-Total-Count header (all matching books, before paging)
+export async function getBooks(filters = {}, signal) {
   const params = new URLSearchParams();
 
   if (filters.q && filters.q.trim() !== "") {
@@ -51,51 +14,69 @@ export function getBooks(filters = {}, signal) {
   if (filters.read && filters.read !== "all") {
     params.set("read", filters.read);
   }
-  if (filters.sort && filters.sort !== "id") {
+  if (filters.author && filters.author !== "all") {
+    params.set("author", filters.author);
+  }
+  if (filters.tag && filters.tag.trim() !== "") {
+    params.set("tag", filters.tag.trim());
+  }
+  if (filters.sort) {
     params.set("sort", filters.sort);
   }
-  if (filters.order && filters.order !== "asc") {
+  if (filters.order) {
     params.set("order", filters.order);
+  }
+  if (filters.limit) {
+    params.set("limit", String(filters.limit));
+  }
+  if (filters.page) {
+    params.set("page", String(filters.page));
   }
 
   const queryString = params.toString();
   const path = queryString ? `/api/books?${queryString}` : "/api/books";
 
-  return request(path, { method: "GET", signal });
+  const { data, headers } = await request(path, { signal });
+  return {
+    books: data,
+    total: Number(headers.get("X-Total-Count")) || 0,
+  };
 }
 
 // Fetch current library statistics
-export function getStats(signal) {
-  return request("/api/stats", { method: "GET", signal });
+export async function getStats(signal) {
+  const { data } = await request("/api/stats", { signal });
+  return data;
 }
 
 // Create a new book (POST)
-export function createBook(bookData) {
-  return request("/api/books", {
+export async function createBook(bookData) {
+  const { data } = await request("/api/books", {
     method: "POST",
     body: bookData,
   });
+  return data;
 }
 
 // Replace an existing book completely (PUT)
-export function replaceBook(id, bookData) {
-  return request(`/api/books/${id}`, {
+export async function replaceBook(id, bookData) {
+  const { data } = await request(`/api/books/${id}`, {
     method: "PUT",
     body: bookData,
   });
+  return data;
 }
 
 // Partially update an existing book (PATCH)
-export function patchBook(id, partialData) {
-  return request(`/api/books/${id}`, {
+export async function patchBook(id, partialData) {
+  const { data } = await request(`/api/books/${id}`, {
     method: "PATCH",
     body: partialData,
   });
+  return data;
 }
 
-// Delete a book by ID (DELETE)
-export function deleteBook(id) {
-  return request(`/api/books/${id}`, {
-    method: "DELETE",
-  });
+// Delete a book by id (DELETE)
+export async function deleteBook(id) {
+  await request(`/api/books/${id}`, { method: "DELETE" });
 }

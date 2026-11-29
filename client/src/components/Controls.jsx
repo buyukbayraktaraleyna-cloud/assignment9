@@ -17,7 +17,7 @@ function Controls({ filters, onFilterChange, onReset }) {
     filters.q !== "" ||
     filters.genre !== "all" ||
     filters.read !== "all" ||
-    filters.sort !== "id" ||
+    filters.sort !== "createdAt" ||
     filters.order !== "asc";
 
   return (
@@ -25,13 +25,13 @@ function Controls({ filters, onFilterChange, onReset }) {
       <h2>Search & Filter</h2>
       <div className="controls-grid">
         <label>
-          Search (Title or Author)
+          Search (Title)
           <input
             type="search"
             name="q"
             value={filters.q}
             onChange={handleChange}
-            placeholder="e.g. Dune or Orwell"
+            placeholder="e.g. Dune"
           />
         </label>
 
@@ -59,9 +59,8 @@ function Controls({ filters, onFilterChange, onReset }) {
         <label>
           Sort By
           <select name="sort" value={filters.sort} onChange={handleChange}>
-            <option value="id">Default (ID)</option>
+            <option value="createdAt">Date added</option>
             <option value="title">Title</option>
-            <option value="author">Author</option>
             <option value="year">Year</option>
             <option value="rating">Rating</option>
           </select>

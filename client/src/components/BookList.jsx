@@ -40,7 +40,7 @@ function BookList({
                   </div>
 
                   <p className="book-meta">
-                    by {book.author} ({book.year})
+                    by {book.author?.name ?? "Unknown author"} ({book.year})
                   </p>
                 </div>
 

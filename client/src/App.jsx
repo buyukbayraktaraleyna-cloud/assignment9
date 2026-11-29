@@ -16,7 +16,7 @@ const DEFAULT_FILTERS = {
   q: "",
   genre: "all",
   read: "all",
-  sort: "id",
+  sort: "createdAt",
   order: "asc",
 };
 
@@ -37,11 +37,11 @@ function App() {
       setError("");
 
       try {
-        const [booksData, statsData] = await Promise.all([
+        const [booksResult, statsData] = await Promise.all([
           getBooks(filters, signal),
           getStats(signal),
         ]);
-        setBooks(booksData);
+        setBooks(booksResult.books);
         setStats(statsData);
       } catch (err) {
         if (err.name === "AbortError") {
