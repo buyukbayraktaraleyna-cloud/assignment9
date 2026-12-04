@@ -6,6 +6,7 @@ import { PORT, CLIENT_ORIGIN, MONGODB_URI } from "./config.js";
 import Author from "./models/Author.js";
 import Book, { GENRES } from "./models/Book.js";
 import { requestLogger } from "./middleware/requestLogger.js";
+import { validateId, isValidId } from "./middleware/validateId.js";
 
 const app = express();
 // 1) Logger first, so every request is logged, including preflights and errors
@@ -22,12 +23,6 @@ app.use(
 
 // Parse incoming JSON bodies before route handlers
 app.use(express.json());
-
-// Check that an id is a real 24-character hex ObjectId
-// (stricter than isValidObjectId: only an ObjectId or 24 hex characters)
-function isValidId(id) {
-  return mongoose.isObjectIdOrHexString(id);
-}
 
 // Translate database errors into HTTP responses in one place.
 // Anything unknown is passed on to the error middleware as a real 500.
@@ -180,12 +175,8 @@ app.get("/api/authors", async (req, res, next) => {
 });
 
 // GET /api/authors/:id — one author
-app.get("/api/authors/:id", async (req, res, next) => {
+app.get("/api/authors/:id", validateId, async (req, res, next) => {
   try {
-    if (!isValidId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid author id" });
-    }
-
     const author = await Author.findById(req.params.id);
     if (!author) {
       return res.status(404).json({ error: "Author not found" });
@@ -214,11 +205,8 @@ app.post("/api/authors", async (req, res, next) => {
 });
 
 // PATCH /api/authors/:id — change only the fields that were sent
-app.patch("/api/authors/:id", async (req, res, next) => {
+app.patch("/api/authors/:id", validateId, async (req, res, next) => {
   try {
-    if (!isValidId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid author id" });
-    }
 
     const author = await Author.findById(req.params.id);
     if (!author) {
@@ -238,11 +226,8 @@ app.patch("/api/authors/:id", async (req, res, next) => {
 });
 
 // DELETE /api/authors/:id — only an author who has no books
-app.delete("/api/authors/:id", async (req, res, next) => {
+app.delete("/api/authors/:id", validateId, async (req, res, next) => {
   try {
-    if (!isValidId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid author id" });
-    }
 
     const author = await Author.findById(req.params.id);
     if (!author) {
@@ -268,10 +253,6 @@ app.delete("/api/authors/:id", async (req, res, next) => {
 app.get("/api/books", async (req, res, next) => {
   try {
     const parsed = parseBooksQuery(req.query);
-    if (parsed.error) {
-      return res.status(400).json({ error: parsed.error });
-    }
-
     const { filter, sort, skip, limit } = parsed;
 
     // Run the page query and the count (same filter, before paging) at the same time
@@ -348,11 +329,8 @@ app.get("/api/crash", async (req, res, next) => {
 });
 
 // GET /api/books/:id — one book with its author populated
-app.get("/api/books/:id", async (req, res, next) => {
+app.get("/api/books/:id", validateId, async (req, res, next) => {
   try {
-    if (!isValidId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid book id" });
-    }
 
     // populate replaces the author ObjectId with { id, name }
     const book = await Book.findById(req.params.id).populate("author", "name");
@@ -389,11 +367,8 @@ app.post("/api/books", async (req, res, next) => {
 });
 
 // PUT /api/books/:id — replace a book with a complete body (find -> change -> save)
-app.put("/api/books/:id", async (req, res, next) => {
+app.put("/api/books/:id", validateId, async (req, res, next) => {
   try {
-    if (!isValidId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid book id" });
-    }
 
     const book = await Book.findById(req.params.id);
     if (!book) {
@@ -429,11 +404,8 @@ app.put("/api/books/:id", async (req, res, next) => {
 
 
 // PATCH /api/books/:id — change only the fields sent (find -> change -> save)
-app.patch("/api/books/:id", async (req, res, next) => {
+app.patch("/api/books/:id", validateId, async (req, res, next) => {
   try {
-    if (!isValidId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid book id" });
-    }
 
     const book = await Book.findById(req.params.id);
     if (!book) {
@@ -462,11 +434,8 @@ app.patch("/api/books/:id", async (req, res, next) => {
 });
 
 // DELETE /api/books/:id — delete a book and return 204 with no body
-app.delete("/api/books/:id", async (req, res, next) => {
+app.delete("/api/books/:id", validateId, async (req, res, next) => {
   try {
-    if (!isValidId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid book id" });
-    }
 
     const deleted = await Book.findByIdAndDelete(req.params.id);
     if (!deleted) {
