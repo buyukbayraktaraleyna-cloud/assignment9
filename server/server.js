@@ -7,6 +7,8 @@ import Author from "./models/Author.js";
 import Book, { GENRES } from "./models/Book.js";
 import { requestLogger } from "./middleware/requestLogger.js";
 import { validateId, isValidId } from "./middleware/validateId.js";
+import User from "./models/User.js";
+import { checkPasswordRules, hashPassword } from "./passwords.js";
 
 const app = express();
 // 1) Logger first, so every request is logged, including preflights and errors
@@ -37,14 +39,16 @@ function handleDbError(err, res, next) {
     return res.status(400).json({ error: `Invalid value for ${err.path}` });
   }
 
-  // Duplicate key error raised by a unique index
+    // Duplicate key error raised by a unique index
   if (err.code === 11000) {
-    const message = err.keyPattern?.name
-      ? "An author with this name already exists"
-      : "A book with the same title and author already exists";
+    let message = "A book with the same title and author already exists";
+    if (err.keyPattern?.email) {
+      message = "An account with this email already exists";
+    } else if (err.keyPattern?.name) {
+      message = "An author with this name already exists";
+    }
     return res.status(409).json({ error: message });
   }
-
   return next(err);
 }
 
@@ -163,6 +167,35 @@ function parseBooksQuery(query) {
     limit,
   };
 }
+
+// POST /api/auth/register — public: create a normal user account
+app.post("/api/auth/register", async (req, res, next) => {
+  try {
+    const { email, password } = req.body ?? {};
+
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res
+        .status(400)
+        .json({ error: "Email and password must be strings" });
+    }
+
+    const passwordError = checkPasswordRules(password);
+    if (passwordError) {
+      return res.status(400).json({ error: passwordError });
+    }
+
+    // Only email and the hash are passed on: a "role" (or any other field)
+    // in the body is ignored, so registration always creates a "user".
+    // A duplicate email is rejected by the unique index (11000 -> 409).
+    const passwordHash = await hashPassword(password);
+    const user = await User.create({ email, passwordHash });
+
+    // toJSON removes passwordHash from the response
+    return res.status(201).json(user);
+  } catch (err) {
+    return handleDbError(err, res, next);
+  }
+});
 
 // GET /api/authors — all authors sorted by name
 app.get("/api/authors", async (req, res, next) => {
@@ -472,7 +505,7 @@ async function start() {
     });
     console.log("Connected to MongoDB");
     // Make sure all indexes (e.g. unique ones) exist before accepting requests
-    await Promise.all([Author.init(), Book.init()]);
+    await Promise.all([Author.init(), Book.init(), User.init()]);
   } catch (err) {
     // Do not print the connection string: it may contain a password
     console.error(`Could not connect to MongoDB: ${err.message}`);
