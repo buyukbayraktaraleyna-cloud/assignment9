@@ -1,16 +1,12 @@
 import express from "express";
 import cors from "cors";
 import mongoose from "mongoose";
+// Imported first among local modules: it checks JWT_SECRET before anything else runs
+import { PORT, CLIENT_ORIGIN, MONGODB_URI } from "./config.js";
 import Author from "./models/Author.js";
 import Book, { GENRES } from "./models/Book.js";
 
 const app = express();
-
-// Read port and allowed client origin from environment variables with fallbacks
-const PORT = Number(process.env.PORT) || 3000;
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
-const MONGODB_URI =
-  process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/readinglist";
   
 // Restrict CORS strictly to the configured single client origin
 app.use(
