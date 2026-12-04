@@ -5,8 +5,11 @@ import mongoose from "mongoose";
 import { PORT, CLIENT_ORIGIN, MONGODB_URI } from "./config.js";
 import Author from "./models/Author.js";
 import Book, { GENRES } from "./models/Book.js";
+import { requestLogger } from "./middleware/requestLogger.js";
 
 const app = express();
+// 1) Logger first, so every request is logged, including preflights and errors
+app.use(requestLogger);
   
 // Restrict CORS strictly to the configured single client origin
 app.use(
