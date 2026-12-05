@@ -1,4 +1,5 @@
 import bcrypt from "bcrypt";
+import { randomBytes } from "node:crypto";
 
 // Cost factor 12: 2^12 rounds of the key setup, slow on purpose
 export const BCRYPT_COST = 12;
@@ -23,3 +24,16 @@ export function hashPassword(password) {
   // Returns a promise: callers must await it
   return bcrypt.hash(password, BCRYPT_COST);
 }
+
+// Compares a plain password with a stored bcrypt hash (returns a promise)
+export function verifyPassword(password, passwordHash) {
+  return bcrypt.compare(password, passwordHash);
+}
+
+// A real bcrypt hash of a random value nobody knows, created once at start-up.
+// When the email is unknown, login still runs one bcrypt comparison against
+// this hash, so an unknown email takes about as long as a wrong password.
+export const DUMMY_HASH = await bcrypt.hash(
+  randomBytes(32).toString("hex"),
+  BCRYPT_COST
+);
