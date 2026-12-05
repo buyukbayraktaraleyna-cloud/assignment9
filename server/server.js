@@ -300,8 +300,8 @@ app.post("/api/authors", async (req, res, next) => {
   }
 });
 
-// PATCH /api/authors/:id — change only the fields that were sent
-app.patch("/api/authors/:id", validateId, async (req, res, next) => {
+// PATCH /api/authors/:id — admin only: change only the fields that were sent
+app.patch("/api/authors/:id", requireRole("admin"), validateId, async (req, res, next) => {
   try {
 
     const author = await Author.findById(req.params.id);
@@ -321,8 +321,8 @@ app.patch("/api/authors/:id", validateId, async (req, res, next) => {
   }
 });
 
-// DELETE /api/authors/:id — only an author who has no books
-app.delete("/api/authors/:id", validateId, async (req, res, next) => {
+// DELETE /api/authors/:id - only an author who has no books
+app.delete("/api/authors/:id", requireRole("admin"), validateId, async (req, res, next) => {
   try {
 
     const author = await Author.findById(req.params.id);
