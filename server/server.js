@@ -8,7 +8,15 @@ import Book, { GENRES } from "./models/Book.js";
 import { requestLogger } from "./middleware/requestLogger.js";
 import { validateId, isValidId } from "./middleware/validateId.js";
 import User from "./models/User.js";
-import { checkPasswordRules, hashPassword } from "./passwords.js";
+import {
+  checkPasswordRules,
+  hashPassword,
+  verifyPassword,
+  DUMMY_HASH,
+  MAX_PASSWORD_BYTES,
+} from "./passwords.js";
+import { signToken } from "./tokens.js";
+import { sendUnauthorized } from "./middleware/auth.js";
 
 const app = express();
 // 1) Logger first, so every request is logged, including preflights and errors
@@ -192,6 +200,43 @@ app.post("/api/auth/register", async (req, res, next) => {
 
     // toJSON removes passwordHash from the response
     return res.status(201).json(user);
+  } catch (err) {
+    return handleDbError(err, res, next);
+  }
+});
+// POST /api/auth/login — public: check the credentials and issue a token
+app.post("/api/auth/login", async (req, res, next) => {
+  try {
+    const { email, password } = req.body ?? {};
+
+    if (typeof email !== "string" || typeof password !== "string") {
+      return res
+        .status(400)
+        .json({ error: "Email and password must be strings" });
+    }
+
+    // Emails are stored in lower case, so the lookup is case-insensitive
+    const user = await User.findOne({
+      email: email.trim().toLowerCase(),
+    }).select("+passwordHash");
+
+    // bcrypt runs exactly once in every case: against the real hash when the
+    // user exists, otherwise against the dummy hash, so the response time
+    // does not reveal whether the email is registered.
+    // A password longer than 72 bytes can never be correct (registration
+    // refuses it), and it is not cut down to 72 bytes here either.
+    const tooLong = Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES;
+    const hashToCheck = user && !tooLong ? user.passwordHash : DUMMY_HASH;
+    const passwordMatches = await verifyPassword(password, hashToCheck);
+
+    if (!user || tooLong || !passwordMatches) {
+      // Same status, same message and same header for both cases
+      return sendUnauthorized(res, "Invalid email or password");
+    }
+
+    const token = signToken(user);
+    // toJSON removes passwordHash from the user object
+    return res.status(200).json({ token, user });
   } catch (err) {
     return handleDbError(err, res, next);
   }
