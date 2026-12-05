@@ -12,6 +12,12 @@ export const GENRES = [
 
 const bookSchema = new mongoose.Schema(
   {
+   owner: {
+      // The user who owns this book; always set by the server from the token
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: [true, "Owner is required"],
+    },
     title: {
       type: String,
       required: [true, "Title is required"],
@@ -97,10 +103,12 @@ const bookSchema = new mongoose.Schema(
   }
 );
 
-// Two books may not have the same title and author.
+// The same title and author may exist once per owner: two different users
+// may both have "Dune", but one user may not have it twice.
+// owner comes first, so the index also speeds up every "books of this user" query.
 // The collation with strength 2 makes the title comparison case-insensitive.
 bookSchema.index(
-  { title: 1, author: 1 },
+  { owner: 1, title: 1, author: 1 },
   { unique: true, collation: { locale: "en", strength: 2 } }
 );
 
