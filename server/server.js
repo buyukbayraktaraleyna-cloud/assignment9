@@ -16,7 +16,11 @@ import {
   MAX_PASSWORD_BYTES,
 } from "./passwords.js";
 import { signToken } from "./tokens.js";
-import { sendUnauthorized } from "./middleware/auth.js";
+import {
+  sendUnauthorized,
+  requireAuth,
+  requireRole,
+} from "./middleware/auth.js";
 
 const app = express();
 // 1) Logger first, so every request is logged, including preflights and errors
@@ -240,6 +244,20 @@ app.post("/api/auth/login", async (req, res, next) => {
   } catch (err) {
     return handleDbError(err, res, next);
   }
+});
+// ---------------------------------------------------------------------------
+// Everything below needs a valid token.
+// requireAuth is applied to path prefixes, so any route added later under
+// these paths is protected automatically. The public routes are above.
+// ---------------------------------------------------------------------------
+app.use("/api/me", requireAuth);
+app.use("/api/books", requireAuth);
+app.use("/api/stats", requireAuth);
+app.use("/api/authors", requireAuth);
+
+// GET /api/me — the user the token belongs to (no hash, thanks to toJSON)
+app.get("/api/me", (req, res) => {
+  return res.status(200).json(req.user);
 });
 
 // GET /api/authors — all authors sorted by name
