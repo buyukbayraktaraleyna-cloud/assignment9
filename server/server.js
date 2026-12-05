@@ -349,7 +349,9 @@ app.delete("/api/authors/:id", requireRole("admin"), validateId, async (req, res
 app.get("/api/books", async (req, res, next) => {
   try {
     const parsed = parseBooksQuery(req.query);
-    const { filter, sort, skip, limit } = parsed;
+        const { sort, skip, limit } = parsed;
+    // Every book query includes the owner: a user only ever sees their own books
+    const filter = { ...parsed.filter, owner: req.user._id };
 
     // Run the page query and the count (same filter, before paging) at the same time
     const [books, total] = await Promise.all([
@@ -375,7 +377,9 @@ app.get("/api/stats", async (req, res, next) => {
     // one for the totals and one for the number of books per genre
     const [totals, genres] = await Promise.all([
       Book.aggregate([
-        {
+        // Only the caller's books are counted
+         { $match: { owner: req.user._id } },
+         {
           $group: {
             _id: null,
             total: { $sum: 1 },
@@ -386,6 +390,7 @@ app.get("/api/stats", async (req, res, next) => {
         },
       ]),
       Book.aggregate([
+        { $match: { owner: req.user._id } },
         { $group: { _id: "$genre", count: { $sum: 1 } } },
         { $sort: { _id: 1 } },
       ]),
@@ -429,7 +434,11 @@ app.get("/api/books/:id", validateId, async (req, res, next) => {
   try {
 
     // populate replaces the author ObjectId with { id, name }
-    const book = await Book.findById(req.params.id).populate("author", "name");
+        // A book of another user is "not found", exactly like a missing one
+    const book = await Book.findOne({
+      _id: req.params.id,
+      owner: req.user._id,
+    }).populate("author", "name");
     if (!book) {
       return res.status(404).json({ error: "Book not found" });
     }
@@ -450,7 +459,9 @@ app.post("/api/books", async (req, res, next) => {
       return res.status(400).json({ error: authorError });
     }
 
-    const book = await Book.create(data);
+        // The owner comes from the token; pickBookFields already dropped any
+    // "owner" sent in the body
+    const book = await Book.create({ ...data, owner: req.user._id });
     await book.populate("author", "name");
 
     return res
@@ -466,7 +477,7 @@ app.post("/api/books", async (req, res, next) => {
 app.put("/api/books/:id", validateId, async (req, res, next) => {
   try {
 
-    const book = await Book.findById(req.params.id);
+        const book = await Book.findOne({ _id: req.params.id, owner: req.user._id });
     if (!book) {
       return res.status(404).json({ error: "Book not found" });
     }
@@ -503,7 +514,7 @@ app.put("/api/books/:id", validateId, async (req, res, next) => {
 app.patch("/api/books/:id", validateId, async (req, res, next) => {
   try {
 
-    const book = await Book.findById(req.params.id);
+        const book = await Book.findOne({ _id: req.params.id, owner: req.user._id });
     if (!book) {
       return res.status(404).json({ error: "Book not found" });
     }
@@ -533,7 +544,10 @@ app.patch("/api/books/:id", validateId, async (req, res, next) => {
 app.delete("/api/books/:id", validateId, async (req, res, next) => {
   try {
 
-    const deleted = await Book.findByIdAndDelete(req.params.id);
+        const deleted = await Book.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.user._id,
+    });
     if (!deleted) {
       return res.status(404).json({ error: "Book not found" });
     }
@@ -549,10 +563,19 @@ app.use("/api", (req, res) => {
   return res.status(404).json({ error: "Not found" });
 });
 
-// Global error-handling middleware for malformed JSON (400) and server errors (500)
+// Global error-handling middleware: malformed JSON and other client errors (4xx),
+// everything else is a 500
 app.use((err, req, res, next) => {
   if (err instanceof SyntaxError && err.status === 400 && "body" in err) {
     return res.status(400).json({ error: "Malformed JSON in request body" });
+  }
+
+  // Errors raised by Express itself that already carry a 4xx status,
+  // e.g. a URL that cannot be decoded (400) or a body that is too large (413)
+  if (Number.isInteger(err.status) && err.status >= 400 && err.status < 500) {
+    return res
+      .status(err.status)
+      .json({ error: err.expose ? err.message : "Bad request" });
   }
 
   console.error(err);
