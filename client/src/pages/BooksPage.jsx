@@ -1,3 +1,5 @@
+import { Link } from "react-router";
+import { useAuth } from "../AuthContext.jsx";
 import { useCallback, useEffect, useState } from "react";
 import {
   createBook,
@@ -7,7 +9,13 @@ import {
   patchBook,
   replaceBook,
 } from "../api/books.js";
-import { createAuthor, deleteAuthor, getAuthors } from "../api/authors.js";
+import {
+  createAuthor,
+  deleteAuthor,
+  getAuthors,
+  updateAuthor,
+} from "../api/authors.js";
+
 import AuthorManager from "../components/AuthorManager.jsx";
 import BookForm from "../components/BookForm.jsx";
 import BookList from "../components/BookList.jsx";
@@ -28,6 +36,9 @@ const DEFAULT_FILTERS = {
 const PAGE_SIZE = 5;
 
 function BooksPage() {
+  const { user, logout } = useAuth();
+  // Only used to hide buttons; the server makes the real decision
+  const isAdmin = user?.role === "admin";
   const [books, setBooks] = useState([]);
   const [authors, setAuthors] = useState([]);
   const [page, setPage] = useState(1);
@@ -207,7 +218,24 @@ function BooksPage() {
       setAuthorSubmitting(false);
     }
   };
+  // Update an author (admin only), then reload authors and books,
+  // because the books show the author's name
+  const handleUpdateAuthor = async (authorId, authorData) => {
+    setBusyAuthorId(authorId);
+    clearError();
 
+    try {
+      await updateAuthor(authorId, authorData);
+      await Promise.all([loadAuthors(), loadLibraryData()]);
+      return true;
+    } catch (err) {
+      // A 403 for a non-admin arrives here with the server's message
+      showError(err, "Failed to update author.");
+      return false;
+    } finally {
+      setBusyAuthorId(null);
+    }
+  };
   // Delete an author; the server answers 409 if the author still has books
   const handleDeleteAuthor = async (authorId) => {
     setBusyAuthorId(authorId);
@@ -246,8 +274,24 @@ function BooksPage() {
 
   return (
     <main style={{ maxWidth: "900px", margin: "0 auto", padding: "1.5rem" }}>
-      <header>
+            <header
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: "1rem",
+          flexWrap: "wrap",
+        }}
+      >
         <h1>Reading List</h1>
+        {/* Who is signed in; user data is shown as text, never as HTML */}
+        <div>
+          Signed in as <strong>{user.email}</strong> ({user.role}){" "}
+          <Link to="/profile">My account</Link>{" "}
+          <button type="button" onClick={() => logout()}>
+            Log out
+          </button>
+        </div>
       </header>
 
       {error && (
@@ -281,9 +325,11 @@ function BooksPage() {
         submitting={submitting}
       />
       <hr />
-      <AuthorManager
+            <AuthorManager
         authors={authors}
+        isAdmin={isAdmin}
         onAddAuthor={handleAddAuthor}
+        onUpdateAuthor={handleUpdateAuthor}
         onDeleteAuthor={handleDeleteAuthor}
         submitting={authorSubmitting}
         busyAuthorId={busyAuthorId}

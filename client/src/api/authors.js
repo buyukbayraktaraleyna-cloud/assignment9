@@ -19,3 +19,11 @@ export async function createAuthor(authorData) {
 export async function deleteAuthor(id) {
   await request(`/api/authors/${id}`, { method: "DELETE" });
 }
+// Change an author (PATCH); the server allows this only for administrators
+export async function updateAuthor(id, authorData) {
+  const { data } = await request(`/api/authors/${id}`, {
+    method: "PATCH",
+    body: authorData,
+  });
+  return data;
+}
