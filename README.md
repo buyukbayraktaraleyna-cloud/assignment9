@@ -737,3 +737,119 @@ Written description of the browser's **Network** tab (Chrome DevTools, filter *A
 - The server log shows each preflight as its own line, e.g. `OPTIONS /api/stats 204 0.4 ms`, followed by `GET /api/stats 200 ...`.
 
 The same preflight sent with curl is request 20 above.
+
+---
+
+## 7. Reasoning questions
+
+### 7.1 Order — `cors` registered after `requireAuth`
+
+**Experiment:** I moved the `app.use(cors(...))` block below the four `app.use("/api/...", requireAuth)` lines, restarted the server and tried to log in as Alice in the browser.
+
+**Observed:** the login page showed *Failed to fetch*. The browser console showed:
+
+```
+Access to fetch at 'http://localhost:3000/api/auth/login' from origin 'http://localhost:5173'
+has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.
+Failed to load resource: net::ERR_FAILED    :3000/api/auth/login
+```
+
+The server log showed:
+
+```
+OPTIONS /api/auth/login 204 5.7 ms
+POST /api/auth/login 200 335.2 ms
+```
+
+**Which request failed first and why:** the preflight `OPTIONS /api/auth/login` still succeeded, because the login route only handles `POST`, so the `OPTIONS` request fell through to the (now later) `cors` middleware. The **real `POST /api/auth/login` failed first**: its route is registered before `cors`, so its response had no `Access-Control-Allow-Origin` header and the browser refused to hand it to the page. Interesting detail: the server log shows `200` — the server *did* check the password and create a token; CORS did not stop the server, it only stopped the page from reading the answer. For the protected routes it would be worse: a preflight such as `OPTIONS /api/books` would reach `requireAuth` before `cors`, get a `401` without any CORS headers (a preflight never carries a token), and the browser would block the real request before it is even sent. That is why `cors` must be registered before `requireAuth`. After the experiment I restored the file with `git checkout server/server.js`.
+
+### 7.2 Hashing — why bcrypt and not SHA-256
+
+SHA-256 is a fast general-purpose hash, designed to hash large amounts of data quickly; bcrypt is designed to be **slow on purpose**, has a **cost factor** that can be raised as computers get faster, and includes a **random salt** in every hash, so equal passwords get different hashes and precomputed (rainbow) tables are useless.
+
+**Experiment** (`node scripts/bcrypt-timing.js` in `server/`, average of three runs on my computer):
+
+| Algorithm | Time for one hash | Guesses per second for an attacker (one core) |
+|---|---|---|
+| SHA-256 | 0.64 µs | about 1,500,000 |
+| bcrypt, cost 10 | 44 ms | about 23 |
+| bcrypt, cost 12 (used by the app) | 177 ms | about 6 |
+| bcrypt, cost 14 | 703 ms | about 1.4 |
+
+Every `+1` in the cost doubles the work, so cost 14 is 16 times slower than cost 10. For an attacker who has stolen the database this is the whole point: trying a password list against one bcrypt-14 hash is about a million times slower than against SHA-256. For my login route the same cost is paid on **every** login: at cost 12 a login takes about 0.2 s, which a user does not notice; at cost 14 every login would take about 0.7 s of CPU time, which makes the server noticeably slower under many logins and easier to overload. Cost 12 is a balance between the two.
+
+### 7.3 Tampering — changing the role without re-signing
+
+**Experiment:** I took Alice's valid token, decoded its payload, changed `"role":"user"` to `"role":"admin"`, encoded it again and kept the original signature (`evidence/tamper.mjs`, request 11 in Section 6).
+
+**Observed:** `GET /api/me` answered `401` with `{"error":"Authentication required"}` and `WWW-Authenticate: Bearer`.
+
+**Why:** the signature is an HMAC-SHA256 of the header and the payload, computed with `JWT_SECRET`. When the payload changes, the signature no longer matches, and `jwt.verify` throws a `JsonWebTokenError` (`invalid signature`); without the secret nobody can produce a matching signature. `jwt.decode` would have done no checking at all: it only base64-decodes the payload and would happily return `{ role: "admin", ... }` for the forged token. Using it for decisions would let **anyone** make themselves an administrator by editing a string, so `decode` is only good for looking inside a token (for example for debugging), never for deciding who may do what. My server only uses `jwt.verify`, and it even takes the role for decisions from the database, not from the token.
+
+### 7.4 Status codes — one example each
+
+- **401:** `GET /api/books` **without a token** (request 10 shows the same for `/api/me`). The server does not know who is asking. `403` would be wrong because "you are not allowed" makes no sense for an unknown person — the right answer is "authenticate first" (with `WWW-Authenticate: Bearer`). `404` would be wrong because the list does exist.
+- **403:** **Alice** (`user`) sends `DELETE /api/authors/:id` (request 15). The server knows exactly who she is; she is just not allowed. `401` would be wrong: it tells the client to log in again, which would not help (and my client would even log her out). `404` would be wrong because the author exists and Alice can see it in `GET /api/authors`.
+- **404:** Alice asks for **one of Bob's books** (request 13). For Alice this book does not exist. `403` would be wrong because it would confirm that the id is a real book belonging to someone else (an information leak). `401` would be wrong because Alice is authenticated.
+
+### 7.5 Login messages — wrong password vs unknown email
+
+**Experiment:** requests 7 and 8 in Section 6, and five timed requests of each kind (`curl -w "%{time_total}"`, `evidence/timing.cmd`).
+
+**Observed:** both answers are identical: `401 Unauthorized`, `WWW-Authenticate: Bearer`, the same body `{"error":"Invalid email or password"}`, the same `Content-Length` and even the same `ETag` (which is a hash of the body). The times were also indistinguishable:
+
+| | 5 measurements (seconds) |
+|---|---|
+| wrong password | 0.187, 0.190, 0.176, 0.205, 0.207 |
+| unknown email | 0.215, 0.190, 0.190, 0.204, 0.188 |
+
+Both ranges overlap (about 0.18–0.21 s) because the login always runs **one** bcrypt comparison: against the real hash, or against a dummy hash when the email is unknown. Without the dummy hash an unknown email would answer in a few milliseconds and the timing alone would reveal which emails are registered. **What could still leak:** the **registration** route answers `409 An account with this email already exists`, so anyone can test whether an email is registered there; tiny timing differences (one database lookup) might still be measurable with very many requests; and nothing limits how many attempts someone can make (no rate limiting).
+
+### 7.6 Logout — does the old token still work?
+
+**Experiment:** with the Network tab recording, I clicked **Log out** in the client. **No request** was sent to the API — the client only deletes the session from `localStorage` and returns to the login page. Then I sent a token that had been issued to Alice earlier (by the login in my evidence script, about 27 minutes before) with curl:
+
+```http
+HTTP/1.1 200 OK
+...
+{"id":"6b169400b0c2d4fb786b4a4b","email":"alice@example.com","role":"user", ...}
+```
+
+**Why it still works:** a JWT is **stateless**. The server checks only the signature and the `exp` claim; it keeps no list of sessions, so it never learns that the client "logged out". Anyone who copied the token can use it until it expires (up to one hour here). **To really invalidate it**, the server would need state: for example a **denylist** of revoked token ids (`jti`) kept until they expire, or a `tokenVersion` number stored on the user, put into the token, checked by `requireAuth` and increased on logout; or very short-lived access tokens combined with refresh tokens that the server can revoke.
+
+### 7.7 Token storage
+
+My client keeps the token and the user object in **`localStorage`** (key `readinglist.session`), and the token in memory for the request helper. The risk is **XSS (cross-site scripting)**: any JavaScript that runs on the page — injected through user text shown as HTML, or a compromised npm package — can read `localStorage` and send the token to an attacker, who can then use it from anywhere until it expires. (That is why the client never inserts user text as HTML; React escapes it.) If the token were stored in an **`httpOnly` cookie**, JavaScript could not read it at all, so XSS could no longer steal it. **New problem:** the browser then sends the cookie **automatically** with every request to the API, which opens the door to **CSRF** (cross-site request forgery): another site can make the user's browser send requests that carry the cookie. This needs `SameSite` cookies and/or CSRF tokens, and because client and API are on different origins it also needs `credentials: "include"` in `fetch` and `credentials: true` in CORS.
+
+---
+
+## 8. Self-study notes
+
+**Why bcrypt only uses the first 72 bytes.** bcrypt uses the password as the key for the Blowfish key schedule, which takes at most 72 bytes; everything after that is silently ignored. So two long passwords with the same first 72 bytes would be treated as equal. I enforce the limit in `passwords.js` with `Buffer.byteLength(password, "utf8") > 72` → `400`. I count **bytes**, not characters, because in UTF-8 a character such as `ş` takes 2 bytes and an emoji 4. The login route also refuses a password over 72 bytes instead of letting bcrypt cut it.
+
+**Removing the timing difference.** At start-up `passwords.js` creates `DUMMY_HASH`, a real bcrypt hash (cost 12) of 32 random bytes that nobody knows. The login route always calls `bcrypt.compare` exactly once — with the user's hash, or with `DUMMY_HASH` when the email is unknown — and only then decides. Both paths cost the same, as the measurements in 7.5 show.
+
+**Generating a strong secret with `crypto`.** `randomBytes(48)` from `node:crypto` returns 48 cryptographically secure random bytes (384 bits); `.toString("hex")` turns them into 96 characters for the `.env` file. `config.js` refuses to start with a secret shorter than 32 characters, and there is deliberately no default value in the code.
+
+**Options and error classes of `jwt.verify`.** I call `jwt.verify(token, secret, { algorithms: ["HS256"] })`. Pinning `algorithms` makes the library reject a token whose header names another algorithm (including `none`), so an attacker cannot choose how the token is checked. `jwt.sign` gets `algorithm`, `subject` (becomes `sub`) and `expiresIn` (adds `exp`). The errors: `TokenExpiredError` (valid signature but `exp` in the past, has `expiredAt`), `NotBeforeError` (an `nbf` claim in the future) and `JsonWebTokenError` (malformed token, invalid signature, wrong algorithm, missing token). The first two are subclasses of `JsonWebTokenError`, so `requireAuth` catches that one class for every client mistake and answers `401`; any other error goes to `next(err)` → `500`. One trap: `expiresIn` given as a **string of digits** is read as milliseconds (`"60"` = 60 ms), so `config.js` turns a value like `3600` into a number (seconds).
+
+**The `WWW-Authenticate` header.** HTTP (RFC 9110) says a `401` response must include `WWW-Authenticate`, which tells the client which authentication scheme to use; for tokens it is `Bearer` (RFC 6750). It is what separates "you must authenticate" (`401`) from "you are not allowed" (`403`), which has no such header. My `sendUnauthorized` helper sets `WWW-Authenticate: Bearer` on every `401`, including the login failures.
+
+**Producing an expired token.** `server/scripts/make-expired-token.js` signs a normal token for a user with the real secret and `expiresIn: 1` (second); after waiting a few seconds `jwt.verify` throws `TokenExpiredError`. Another way is to set `JWT_EXPIRES_IN=10s` in `.env`, restart the server, log in and wait 10 seconds.
+
+**Refresh tokens (explained, not implemented).** The idea is to use two tokens: a short-lived **access token** (for example 5–15 minutes) that is sent with every request, and a long-lived **refresh token** that is only sent to one endpoint (e.g. `POST /api/auth/refresh`) to get a new access token. The refresh token is stored on the server side (or its id is), usually kept in an `httpOnly` cookie, and **rotated** on every use. Logout or a suspicious reuse deletes it on the server, so the user is really logged out at the latest when the current access token expires a few minutes later — solving the problem from 7.6 without checking the database on every request.
+
+**Other things I looked up.** `select: false` in a Mongoose schema excludes a field from every query unless it is requested with `.select("+passwordHash")` (needed only in the login route). `Model.syncIndexes()` makes the indexes in MongoDB match the schema and drops outdated ones — I needed it because the old unique index `title_1_author_1` from Assignment 10 was still in the database.
+
+---
+
+## 9. Challenges
+
+- **An old index survived the schema change.** After making the book index unique per owner, two users still could not own the same title, because MongoDB still had the old `title_1_author_1` unique index — Mongoose creates new indexes but never deletes old ones. I dropped it with `mongosh` and the seed script now calls `syncIndexes()`.
+- **Forgetting `validateId` on the routes.** After deleting the inline id checks I first forgot to add `validateId` to the route definitions; a malformed id then reached the database and the answer was `Invalid value for _id` (a `CastError`). That message showed me exactly which layer had answered.
+- **A `500` for a client error.** While testing I sent `/api/books/%BOOK%` (an unset cmd variable). Express could not decode the URL and the error handler turned it into a `500`. I extended the error handler so errors that already carry a `4xx` status keep it, and now the answer is `400`.
+- **curl on Windows.** In PowerShell `curl` is an alias of another command and JSON quoting is different, so I used `curl.exe` in **cmd**, and later JSON body files to avoid quoting problems entirely.
+- **Tokens expiring during manual tests.** One-hour tokens expired in the middle of my tests and suddenly everything was `401`. I wrote small helpers to log in and keep the token in a variable, and a script that produces an expired token on purpose.
+- **Running commands in the wrong folder.** Several "Could not read package.json" errors came from running `npm` in the repository root instead of `server/` or `client/`. I settled on one terminal per job.
+- **bcrypt and npm install scripts.** npm warned that `bcrypt`'s install script was not approved; I checked that the native module loaded correctly with a one-line test before continuing.
+- **Confusing canceled requests.** In the Network tab some requests appeared as *canceled*; this is React `StrictMode` running effects twice in development, and my `AbortController` canceling the first run — not an error.
